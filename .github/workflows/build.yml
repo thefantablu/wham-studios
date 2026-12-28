@@ -23,6 +23,7 @@ jobs:
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
           echo '{"appId":"io.github.thefantablu.wham","appName":"Wham Studios","webDir":"www"}' > capacitor.config.json
           npx cap add android
+          bash ../native.sh
           sed -i 's#</manifest>#<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/></manifest>#' android/app/src/main/AndroidManifest.xml
           sed -i "s/versionCode 1/versionCode $(( ${V%.*} * 1000 + ${V#*.} ))/; s/versionName \"1.0\"/versionName \"$V\"/" android/app/build.gradle
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
