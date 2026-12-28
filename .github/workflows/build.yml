@@ -1,0 +1,73 @@
+name: Build Wham
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Build APK
+        env:
+          KEY: ${{ secrets.KEYSTORE_BASE64 }}
+          PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEY" && test -n "$PASS" || { echo "Add the two signing secrets first"; exit 1; }
+          V=$(grep -o "VERSION='[0-9.]*'" index.html | cut -d"'" -f2)
+          mkdir -p app/www && cp index.html manifest.json sw.js icon-*.png app/www/ && cd app
+          npm init -y >/dev/null
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7
+          echo '{"appId":"io.github.thefantablu.wham","appName":"Wham Studios","webDir":"www"}' > capacitor.config.json
+          npx cap add android
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.RECORD_AUDIO"/><uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/></manifest>#' android/app/src/main/AndroidManifest.xml
+          sed -i "s/versionCode 1/versionCode $(( ${V%.*} * 1000 + ${V#*.} ))/; s/versionName \"1.0\"/versionName \"$V\"/" android/app/build.gradle
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do for f in ic_launcher ic_launcher_round ic_launcher_foreground; do convert ../icon-512.png -resize ${d#*:}x${d#*:} android/app/src/main/res/mipmap-${d%:*}/$f.png; done; done
+          echo "$KEY" | base64 -d > "$RUNNER_TEMP/wham.p12"
+          cd android && chmod +x gradlew
+          ./gradlew assembleRelease -Pandroid.injected.signing.store.file="$RUNNER_TEMP/wham.p12" -Pandroid.injected.signing.store.password="$PASS" -Pandroid.injected.signing.key.alias=wham -Pandroid.injected.signing.key.password="$PASS"
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/WhamStudios.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: WhamStudios.apk }
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build installer
+        shell: bash
+        run: |
+          V=$(grep -o "VERSION='[0-9.]*'" index.html | cut -d"'" -f2)
+          mkdir desk && cp index.html manifest.json icon-*.png desk/ && cd desk
+          cat > main.js <<'JS'
+          const { app, BrowserWindow, shell } = require('electron');
+          app.whenReady().then(() => {
+            const w = new BrowserWindow({ width: 1200, height: 800, autoHideMenuBar: true, icon: __dirname + '/icon-512.png' });
+            w.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://github.com/')) shell.openExternal(url); return { action: 'deny' }; });
+            w.loadFile('index.html');
+          });
+          app.on('window-all-closed', () => app.quit());
+          JS
+          echo "{\"name\":\"wham-studios\",\"productName\":\"Wham Studios\",\"version\":\"$V.0\",\"main\":\"main.js\",\"author\":\"thefantablu\",\"build\":{\"appId\":\"io.github.thefantablu.wham\",\"files\":[\"**/*\"],\"win\":{\"target\":\"nsis\",\"icon\":\"icon-512.png\"},\"nsis\":{\"artifactName\":\"WhamStudios-Setup.exe\"}}}" > package.json
+          npm install -D electron@38 electron-builder@26
+          npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: exe, path: desk/dist/WhamStudios-Setup.exe }
+  release:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -o "VERSION='[0-9.]*'" index.html | cut -d"'" -f2)
+          gh release create "v$V" out/* --title "Wham Studios V$V" --notes "Wham Studios V$V" || gh release upload "v$V" out/* --clobber
