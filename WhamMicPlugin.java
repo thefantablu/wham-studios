@@ -67,11 +67,13 @@ public class WhamMicPlugin extends Plugin {
     private void begin(PluginCall call) {
         try {
             if (on) { call.reject("Already recording"); return; }
+            String mode = call.getString("mode", "raw");
             boolean raw = "true".equals(am().getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED));
             AudioFormat format = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
                 .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build();
             rec = new AudioRecord.Builder()
-                .setAudioSource(raw ? MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                .setAudioSource("camera".equals(mode) ? MediaRecorder.AudioSource.CAMCORDER
+                    : raw && !"voice".equals(mode) ? MediaRecorder.AudioSource.UNPROCESSED : MediaRecorder.AudioSource.VOICE_RECOGNITION)
                 .setAudioFormat(format).setBufferSizeInBytes(192000).build();
             int want = call.getInt("id", 0);
             AudioDeviceInfo pick = null;
